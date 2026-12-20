@@ -122,12 +122,53 @@ protected:
         //- Frozen vibrational temperature for the current chemistry call
         mutable scalar TVibCell_;
 
+        //- SU2-NEMO chemistry temperature regularisation switch
+        //  (chemistryProperties: chemistryTemperatureRegularization).
+        //  Affects the temperatures passed to kf/kr only; the thermodynamic
+        //  temperature fields are never modified.
+        const bool regulariseT_;
+
+        //- Regularisation Tmin [K] (chemistryTmin, default 800)
+        const scalar regTmin_;
+
+        //- Regularisation epsilon [K] (chemistryEpsilon, default 80)
+        const scalar regEps_;
+
     // Protected Member Functions
         scalar controllingTemperature
         (
             const neReaction<ThermoType>& R,
             const scalar TTR
         ) const;
+
+        //- SU2-NEMO regularised temperature
+        //      T* = 0.5*(T + Tmin + sqrt((T - Tmin)^2 + eps^2))
+        //  or T unchanged when regularisation is off
+        inline scalar regularisedTemperature(const scalar T) const
+        {
+            if (!regulariseT_)
+            {
+                return T;
+            }
+            const scalar d = T - regTmin_;
+            return 0.5*(T + regTmin_ + Foam::sqrt(d*d + regEps_*regEps_));
+        }
+
+        //- Temperature for kf: regularised Park controlling temperature
+        inline scalar forwardTemperature
+        (
+            const neReaction<ThermoType>& R,
+            const scalar TTR
+        ) const
+        {
+            return regularisedTemperature(controllingTemperature(R, TTR));
+        }
+
+        //- Temperature for kr = kf(Tb)/Keq(Tb): regularised TTR
+        inline scalar backwardTemperature(const scalar TTR) const
+        {
+            return regularisedTemperature(TTR);
+        }
 
         string reactionEquationString
         (

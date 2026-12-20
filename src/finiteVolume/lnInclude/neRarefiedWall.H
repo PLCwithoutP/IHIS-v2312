@@ -1,1 +1,0 @@
-../boundaryConditions/rarefied/neRarefiedWall.H

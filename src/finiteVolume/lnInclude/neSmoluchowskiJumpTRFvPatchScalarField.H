@@ -1,1 +1,0 @@
-../boundaryConditions/rarefied/neSmoluchowskiJumpTR/neSmoluchowskiJumpTRFvPatchScalarField.H

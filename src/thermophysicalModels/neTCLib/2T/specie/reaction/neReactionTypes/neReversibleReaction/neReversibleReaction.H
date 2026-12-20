@@ -59,7 +59,8 @@ Description
 
     NOTE the form. This is a plain quartic in Z. It is NOT
         A1/Z + A2 + A3*ln(Z) + A4*Z + A5*Z^2
-    which is a different (and for these coefficients, wrong) correlation --
+    which is the Park1990 form (see below) and is wrong for these
+    Park1985 coefficients --
     using it overestimates Keq by e^42 at 2000 K and e^366 at 300 K, which
     silently reduces the mechanism to an irreversible one.
 
@@ -79,15 +80,75 @@ Description
     value at KeqTmin. Accuracy of the continuation at 300 K is better than a
     factor of 5 for all five reactions.
 
+    Selectable equilibrium model (equilibriumModel)
+    ----------------------------------------------
+    Park1985 (default, unchanged): the quartic above with KeqCoeffs.
+
+    Park1990: Park, Nonequilibrium Hypersonic Aerothermodynamics (1990),
+    as implemented in SU2-NEMO v8.6.0 (CSU2TCLib::ComputeKeqConstants):
+
+        ln Keq = A0/Z + A1 + A2*ln(Z) + A3*Z + A4*Z^2,      Z = 10000/T
+
+    with Keq in mol/cm^3 and A0..A4 interpolated in the local mixture number
+    density N [1/cm^3] between six tabulated levels 1e14 .. 1e19:
+
+        N   = NA * sum_i(c_i) * 1e-6,   c_i in kmol/m^3, NA per kmol
+        w   = (N - N_i)/(N_i+1 - N_i),  A_j = A_j,i + w*(A_j,i+1 - A_j,i)
+
+    KeqInterpolation linear (default): bounded linear interpolation over all
+        five intervals, endpoint rows outside [1e14, 1e19], NA = 6.02214076e26.
+    KeqInterpolation SU2: reproduces SU2 v8.6.0 exactly, including
+        - 1e14 <= N < 1e15 held at the 1e14 row (no interpolation),
+        - N < 1e14 mapped to the 1e19 row (SU2 stores the table index in an
+          unsigned short; int(pwr) - 14 < 0 wraps to >= 5),
+        - NA = 6.0221415e26 (SU2 AVOGAD_CONSTANT).
+        Use only to reproduce SU2; the wrap is a defect, not physics.
+
+    Number density is the state passed to kr(), i.e. the current chemistry
+    sub-step state in neEulerImplicit and the iterate in IHIS. Only the first
+    nSpecie entries of c are summed, so a state vector carrying T and p in
+    its last two slots is safe.
+
+    Park1990 low-temperature treatment (KeqLowTemperature)
+    -----------------------------------------------------
+    continuation (default): below KeqTmin (default 2000 K)
+
+        ln Keq = alpha(N) - KeqTheta/T,
+        alpha(N) = lnKeq_fit(KeqTmin, A(N)) + KeqTheta/KeqTmin
+
+    i.e. the same C0 van 't Hoff asymptote used for Park1985, with alpha
+    recomputed from the interpolated coefficients. Against rigid-rotor /
+    harmonic-oscillator statistical mechanics this stays within 1.0 in ln Keq
+    from 2000 K down to 300 K for all five air reactions and all six density
+    rows (raw fit: up to 58). See verification/park_keq.py.
+
+    none: the raw correlation at every T. This is SU2's behaviour, which is
+        acceptable there only because SU2 evaluates Keq at the regularised
+        temperature (>= ~802 K). Use with chemistryTemperatureRegularization.
+
     Required dictionary entries
     ---------------------------
         A, beta, Ta         forward Arrhenius, A in m^3/(kmol s)
+        equilibriumModel    optional, Park1985 (default) | Park1990
+      Park1985:
         KeqCoeffs           (A1 A2 A3 A4 A5)   [mandatory]
         KeqTheta            reaction energy / R, in K   [mandatory]
         KeqTmin             optional, default 2000 K
+      Park1990:
+        KeqTable            six rows of (A0 A1 A2 A3 A4), N = 1e14..1e19
+                            [mandatory]
+        KeqInterpolation    optional, linear (default) | SU2
+        KeqLowTemperature   optional, continuation (default) | none
+        KeqTheta            [mandatory with continuation]
+        KeqTmin             optional, default 2000 K
+      Both:
         alphaPark           optional, forward only
         twoTemperature      optional, default false. MUST be true for
                             alphaPark to have any effect.
+
+    Mixing keys of the two models (KeqCoeffs with Park1990, KeqTable with
+    Park1985) is a FatalIOError: it almost always means equilibriumModel was
+    forgotten or mistyped.
 
     KeqCoeffs and KeqTheta are read with readEntry (fatal if absent) rather
     than getOrDefault, deliberately: a silently defaulted equilibrium constant
@@ -154,6 +215,28 @@ class neReversibleReaction
         //- ln of the (mol/cm^3)^dn -> (kmol/m^3)^dn factor, = dn*ln(1000)
         scalar          lnKeqUnitFactor_;
 
+        //- Equilibrium model: false = Park1985 (default), true = Park1990
+        bool            park1990_;
+
+        //- Park1990 coefficient table, rows N = 1e14 .. 1e19 [1/cm^3]
+        FixedList<FixedList<scalar, 5>, 6> KeqTable_;
+
+        //- Park1990 interpolation: false = bounded linear, true = SU2-exact
+        bool            su2Interpolation_;
+
+        //- Park1990 low-temperature continuation below KeqTmin
+        bool            KeqContinuation_;
+
+
+    // Private Static Member Functions
+
+        //- Number density of Park1990 table row i [1/cm^3]
+        static scalar KeqTableN(const label i)
+        {
+            static constexpr scalar N[6] = {1e14, 1e15, 1e16, 1e17, 1e18, 1e19};
+            return N[i];
+        }
+
 
     // Private Member Functions
 
@@ -164,10 +247,42 @@ class neReversibleReaction
         //- Report the constructed Keq for this reaction to the log
         void reportKeq() const;
 
+        //- Read and validate the Park1990 entries
+        void readPark1990(const dictionary& dict);
+
+        //- Mixture number density [1/cm^3] from the first nSpecie entries
+        //- of c [kmol/m^3]
+        inline scalar numberDensity(const scalarField& c) const;
+
+        //- Park1990 coefficients at number density N [1/cm^3].
+        //  dAdN returns dA_j/dN (zero where the interpolation is flat).
+        void Park1990Coeffs
+        (
+            const scalar N,
+            FixedList<scalar, 5>& A,
+            FixedList<scalar, 5>& dAdN
+        ) const;
+
+        //- Park1990 raw fit, ln Keq in mol/cm^3, no unit factor
+        static inline scalar lnKeqFit1990
+        (
+            const scalar T,
+            const FixedList<scalar, 5>& A
+        );
+
+        //- Temperature at which the Park1990 fit is evaluated: T, or
+        //- KeqTmin when the continuation branch is active
+        inline scalar Park1990FitTemperature(const scalar T) const;
+
         //- ln of the equilibrium constant on a concentration basis,
-        //- units (kmol/m^3)^dn.
-        //  T MUST be the translational-rotational temperature.
-        inline scalar lnKeq(const scalar T) const;
+        //- units (kmol/m^3)^dn, at number density N [1/cm^3] (ignored by
+        //- Park1985).
+        //  T MUST be the translational-rotational temperature (or its
+        //  regularised value).
+        scalar lnKeqN(const scalar T, const scalar N) const;
+
+        //- ln Keq at the number density of the state c
+        inline scalar lnKeq(const scalar T, const scalarField& c) const;
 
         //- No copy assignment
         void operator=
@@ -265,6 +380,14 @@ public:
         virtual scalar kr
         (
             const scalar kfwd,
+            const scalar p,
+            const scalar T,
+            const scalarField& c
+        ) const;
+
+        //- d(ln kr)/d(sum_i c_i) at fixed T [m^3/kmol]. Zero for Park1985.
+        virtual scalar dlnkrdcTotal
+        (
             const scalar p,
             const scalar T,
             const scalarField& c

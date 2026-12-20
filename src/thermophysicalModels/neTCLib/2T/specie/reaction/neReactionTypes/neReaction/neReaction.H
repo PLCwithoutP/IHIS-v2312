@@ -326,6 +326,22 @@ public:
                 const scalarField& c
             ) const;
 
+            //- Derivative of ln(kr) with respect to the total molar
+            //- concentration sum_i(c_i) [kmol/m^3], at fixed T.
+            //  Non-zero only when the equilibrium constant depends on the
+            //  mixture number density (Park 1990). Because kr depends on c
+            //  only through sum_i(c_i), d(ln kr)/dc_j is this value for
+            //  every species j. Used by the analytical Jacobian.
+            virtual scalar dlnkrdcTotal
+            (
+                const scalar p,
+                const scalar T,
+                const scalarField& c
+            ) const
+            {
+                return 0.0;
+            }
+
             virtual scalar alphaPark() const
             {
                 return -1.0;

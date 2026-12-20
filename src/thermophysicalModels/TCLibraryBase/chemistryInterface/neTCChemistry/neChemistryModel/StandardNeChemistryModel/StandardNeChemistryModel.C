@@ -86,8 +86,50 @@ Foam::StandardNeChemistryModel<ReactionThermo, ThermoType>::StandardNeChemistryM
     RR_(nSpecie_),
     c_(nSpecie_),
     dcdt_(nSpecie_),
-    TVibCell_(SMALL)
+    TVibCell_(SMALL),
+    regulariseT_
+    (
+        BasicNeChemistryModel<ReactionThermo>::template getOrDefault<bool>
+        (
+            "chemistryTemperatureRegularization",
+            false
+        )
+    ),
+    regTmin_
+    (
+        BasicNeChemistryModel<ReactionThermo>::template getOrDefault<scalar>
+        (
+            "chemistryTmin",
+            800.0
+        )
+    ),
+    regEps_
+    (
+        BasicNeChemistryModel<ReactionThermo>::template getOrDefault<scalar>
+        (
+            "chemistryEpsilon",
+            80.0
+        )
+    )
 {
+    if (regulariseT_ && (regEps_ <= 0 || regTmin_ < 0))
+    {
+        FatalIOErrorInFunction(*this)
+            << "chemistryTemperatureRegularization needs chemistryEpsilon > 0"
+            << " and chemistryTmin >= 0; got chemistryTmin = " << regTmin_
+            << ", chemistryEpsilon = " << regEps_
+            << exit(FatalIOError);
+    }
+
+    Info<< "StandardNeChemistryModel: chemistry temperature regularisation "
+        << (regulariseT_ ? "ON" : "off");
+    if (regulariseT_)
+    {
+        Info<< " (Tmin = " << regTmin_ << " K, epsilon = " << regEps_
+            << " K; applied to Tf and Tb in kf/kr only)";
+    }
+    Info<< endl;
+
     // Create the fields for the chemistry sources
     forAll(RR_, fieldi)
     {
@@ -270,10 +312,14 @@ Foam::scalar Foam::StandardNeChemistryModel<ReactionThermo, ThermoType>::omega
     label& rRef
 ) const
 {
-    const scalar Tctrl = controllingTemperature(R, TTR);
+    // kf at the (optionally regularised) Park controlling temperature Tf;
+    // kr = kf(Tb)/Keq(Tb) at the (optionally regularised) TTR. With
+    // regularisation off, Tf = controllingTemperature and Tb = TTR exactly.
+    const scalar Tf = forwardTemperature(R, TTR);
+    const scalar Tb = backwardTemperature(TTR);
 
-    const scalar kf = R.kf(p, Tctrl, c);
-    const scalar kr = R.kr(kf, p, TTR, c);
+    const scalar kf = R.kf(p, Tf, c);
+    const scalar kr = R.kr(kf, p, Tb, c);
 
     pf = 1.0;
     pr = 1.0;
@@ -443,9 +489,10 @@ void Foam::StandardNeChemistryModel<ReactionThermo, ThermoType>::jacobian
     {
         const neReaction<ThermoType>& R = reactions_[ri];
 
-        const scalar Tctrl = controllingTemperature(R, TTR);
-        const scalar kf0 = R.kf(p, Tctrl, c_);
-        const scalar kr0 = R.kr(kf0, p, TTR, c_);
+        const scalar Tf = forwardTemperature(R, TTR);
+        const scalar Tb = backwardTemperature(TTR);
+        const scalar kf0 = R.kf(p, Tf, c_);
+        const scalar kr0 = R.kr(kf0, p, Tb, c_);
 
         forAll(R.lhs(), j)
         {
@@ -536,6 +583,38 @@ void Foam::StandardNeChemistryModel<ReactionThermo, ThermoType>::jacobian
                 const label si = R.rhs()[i].index;
                 const scalar sr = R.rhs()[i].stoichCoeff;
                 dfdc(si, sj) -= sr*kr;
+            }
+        }
+
+        // Number-density dependence of Keq (Park1990). kr = kr(T, N(sum c)),
+        // so the backward term kr*prod(c_r^e_r) of omega_r has the extra
+        // derivative  -kr*prod(c_r^e_r) * dln(kr)/d(sum c)  with respect to
+        // every species j. Zero (and skipped) for Park1985 and irreversible.
+        const scalar dlnkr = R.dlnkrdcTotal(p, Tb, c_);
+
+        if (dlnkr != 0)
+        {
+            scalar bwd = kr0;
+            forAll(R.rhs(), i)
+            {
+                bwd *= pow(c_[R.rhs()[i].index], R.rhs()[i].exponent);
+            }
+
+            // d(omega_r)/dc_j, identical for all j
+            const scalar dOmega = -bwd*dlnkr;
+
+            for (label sj = 0; sj < nSpecie_; ++sj)
+            {
+                forAll(R.lhs(), i)
+                {
+                    dfdc(R.lhs()[i].index, sj) -=
+                        R.lhs()[i].stoichCoeff*dOmega;
+                }
+                forAll(R.rhs(), i)
+                {
+                    dfdc(R.rhs()[i].index, sj) +=
+                        R.rhs()[i].stoichCoeff*dOmega;
+                }
             }
         }
     }
