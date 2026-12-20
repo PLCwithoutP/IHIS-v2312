@@ -158,6 +158,11 @@ void ihisModule::initialise()
 
     const Time& runTime = time_;
 
+    debugLevel_ = runTime.controlDict().getOrDefault<label>("debugLevel", 0);
+    Info<< "IHIS: debugLevel " << debugLevel_
+        << " (system/controlDict: 0 standard, 1 summary, 2 full diagnostics)"
+        << nl << endl;
+
     #include "createDynamicFvMesh.H"
 
     // Detect steady-state analysis
@@ -438,6 +443,18 @@ scalar ihisModule::timeStepScaling(const scalar& maxCoNum)
 
 void ihisModule::beginTimeStep()
 {
+    // Re-read every time step: debugLevel can be changed during a run
+    {
+        const label newLevel =
+            time_.controlDict().getOrDefault<label>("debugLevel", 0);
+        if (newLevel != debugLevel_)
+        {
+            Info<< "IHIS: debugLevel changed " << debugLevel_ << " -> "
+                << newLevel << endl;
+            debugLevel_ = newLevel;
+        }
+    }
+
     // Clear out residuals from previous time step
     if (!steadyState_)
     {
@@ -940,8 +957,11 @@ void ihisModule::outerIteration()
     #include "updateFields.H"
     
 
-    Info<< "min(rho) = " << gMin(rho.primitiveField())
-        << ", min(TTR) = " << gMin(neThermo.TTR().primitiveField()) << endl;
+    if (debugLevel_ >= 1)
+    {
+        Info<< "min(rho) = " << gMin(rho.primitiveField())
+            << ", min(TTR) = " << gMin(neThermo.TTR().primitiveField()) << endl;
+    }
 
     
 }

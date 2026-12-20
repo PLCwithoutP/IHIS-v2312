@@ -223,6 +223,13 @@ protected:
         bool cellDebugging_;
         label debugCell_;
 
+        //- Log verbosity, system/controlDict debugLevel (as nexaFoam):
+        //  0 = standard log (default), 1 = physics summary (Vib, VibSrc,
+        //  min(rho)/min(TTR), start-up model checks), 2 = full diagnostics
+        //  (adds VibDiag). Re-read at every time step, so it can be changed
+        //  while the case runs (runTimeModifiable).
+        label debugLevel_ = 0;
+
         fv::options* fvOptions_;
 
 

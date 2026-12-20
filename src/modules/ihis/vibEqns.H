@@ -215,7 +215,9 @@ if (twoT_)
             epsEqn -= Qs - as*eps.internalField();   // explicit part Q^k - a eps^k
             epsEqn += fvm::SuSp(-as, eps);           // -a eps on the LHS, implicit (a <= 0)
                     // DIAGNOSTIC: source budget in the hottest cell of this molecule
-            if (chemistry_)
+                    // (debugLevel >= 2; the flag is the same on every processor,
+                    //  so the gMax reduction below is skipped consistently)
+            if (chemistry_ && debugLevel_ >= 2)
             {
                 const scalarField& TvD = TVibSpecies_[s].primitiveField();
                 const scalar TvMaxAll = gMax(TvD);      // all processors
@@ -244,7 +246,12 @@ if (twoT_)
         epsEqn.solve(mesh.solverDict("epsVib"));
     }
 
-    // (e) Count negative eps (kept for conservation), decode, log
+    // (e) Decode (always), then log (debugLevel >= 1)
+    const label nFloor = vibDecode();
+
+    if (debugLevel_ >= 1)
+    {
+    // Count negative eps (kept for conservation)
     label nClip = 0;
     forAll(epsVib_, m)
     {
@@ -254,8 +261,6 @@ if (twoT_)
         }
     }
     nClip = returnReduce(nClip, sumOp<label>());
-
-    const label nFloor = vibDecode();
 
     Info<< "Vib:";
     forAll(molI_, m)
@@ -275,6 +280,7 @@ if (twoT_)
             << returnReduce(QmaxCV[m], maxOp<scalar>());
     }
     Info<< endl;
+    }   // debugLevel >= 1
 
     Info<< endl;
 }

@@ -290,13 +290,19 @@ if (twoT_)
             if (io.typeHeaderOk<volScalarField>(true))
             {
                 TVibSpecies_.set(s, new volScalarField(io, mesh));
-                Info<< "    " << fieldName << ": read" << nl;
+                if (debugLevel_ >= 1)
+                {
+                    Info<< "    " << fieldName << ": read" << nl;
+                }
             }
             else
             {
                 io.readOpt(IOobject::NO_READ);
                 TVibSpecies_.set(s, new volScalarField(io, neThermo.TVib()));
-                Info<< "    " << fieldName << ": initialised from TVib" << nl;
+                if (debugLevel_ >= 1)
+                {
+                    Info<< "    " << fieldName << ": initialised from TVib" << nl;
+                }
             }
         }
         else

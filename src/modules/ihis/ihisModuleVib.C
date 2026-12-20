@@ -443,7 +443,12 @@ void ihisModule::vibCheckModel() const
     const scalar TvMin = vibTvMin();
     const scalar xMax  = 600;    // exp(x) overflows at x = 709.8; keep a margin
 
-    Info<< "IHIS: vibrational model checks" << nl;
+    // The checks below always run (they stop the run on failure); only the
+    // report is printed, at debugLevel >= 1.
+    if (debugLevel_ >= 1)
+    {
+        Info<< "IHIS: vibrational model checks" << nl;
+    }
 
     forAll(molI_, m)
     {
@@ -490,12 +495,18 @@ void ihisModule::vibCheckModel() const
             comp.kappaVib(s, p, TTR, 3000, th)/comp.CvVib(s, p, TTR, 3000, th);
         const bool eucken = mag(r1 - r2) <= 1e-12*mag(r1);
 
-        Info<< "    " << sName << ": theta_v = " << th << " K"
-            << ", inverse round trip " << maxErr
-            << ", kappaVib/CvVib " << (eucken ? "Eucken-type" : "NOT Eucken-type")
-            << nl;
+        if (debugLevel_ >= 1)
+        {
+            Info<< "    " << sName << ": theta_v = " << th << " K"
+                << ", inverse round trip " << maxErr
+                << ", kappaVib/CvVib "
+                << (eucken ? "Eucken-type" : "NOT Eucken-type") << nl;
+        }
     }
-    Info<< endl;
+    if (debugLevel_ >= 1)
+    {
+        Info<< endl;
+    }
 }
 
 } // End namespace Foam
